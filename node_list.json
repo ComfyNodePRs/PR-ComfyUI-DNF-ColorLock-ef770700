@@ -1,0 +1,5 @@
+{
+  "DNFSpatialChromaLock": "Restore source chroma while retaining the generated image's luminance, structure, and pixel geometry.",
+  "DNFReferencePaletteFinalize": "Build and apply a source-aware palette while reserving color slots for the foreground subject.",
+  "DNFPixelPerfectFinalize": "Restore subject color and tonal hierarchy, remove isolated particles, and rebuild a continuous pixel-art outline."
+}

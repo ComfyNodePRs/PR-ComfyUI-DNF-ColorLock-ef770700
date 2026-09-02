@@ -1,0 +1,19 @@
+[project]
+name = "dnf-pixel-perfect"
+version = "2.0.0"
+description = "Deterministic color restoration, palette allocation, and continuous pixel-art outline cleanup nodes for ComfyUI."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+classifiers = [
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Repository = "https://github.com/yifu23333/ComfyUI-DNF-ColorLock"
+Documentation = "https://github.com/yifu23333/ComfyUI-DNF-ColorLock#readme"
+"Bug Tracker" = "https://github.com/yifu23333/ComfyUI-DNF-ColorLock/issues"
+
+[tool.comfy]
+PublisherId = "yifu23333"
+DisplayName = "DNF Pixel Perfect Color Lock"
