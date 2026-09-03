@@ -1,7 +1,7 @@
 [project]
 name = "dnf-pixel-perfect"
-version = "2.1.0"
-description = "Deterministic color restoration, palette allocation, and continuous pixel-art outline cleanup nodes for ComfyUI."
+version = "2.2.0"
+description = "Deterministic three-tone color-family reduction, color restoration, and pixel-art cleanup nodes for ComfyUI."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
