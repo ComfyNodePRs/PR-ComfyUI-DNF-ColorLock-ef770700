@@ -4,7 +4,7 @@ from collections import deque
 
 import numpy as np
 import torch
-from PIL import Image
+from PIL import Image, ImageFilter
 
 
 def _to_rgb_u8(frame: torch.Tensor) -> np.ndarray:
@@ -150,6 +150,55 @@ def _boost_saturation(array: np.ndarray, gain: float, mask: np.ndarray) -> np.nd
     return np.asarray(Image.fromarray(hsv, mode="HSV").convert("RGB"), dtype=np.uint8).copy()
 
 
+def _head_region(mask: np.ndarray) -> np.ndarray:
+    rows, _ = np.nonzero(mask)
+    result = np.zeros_like(mask, dtype=bool)
+    if not len(rows):
+        return result
+    top, bottom = int(rows.min()), int(rows.max())
+    head_bottom = min(mask.shape[0] - 1, top + max(6, int(round((bottom - top + 1) * 0.24))))
+    result[top : head_bottom + 1] = mask[top : head_bottom + 1]
+    return result
+
+
+def _reference_detail(reference_y: np.ndarray, radius: float = 0.85) -> np.ndarray:
+    source = Image.fromarray(np.clip(reference_y * 255.0, 0, 255).round().astype(np.uint8), mode="L")
+    blurred = np.asarray(source.filter(ImageFilter.GaussianBlur(radius=float(radius))), dtype=np.float32) / 255.0
+    return reference_y - blurred
+
+
+def _snap_luminance(array: np.ndarray, mask: np.ndarray, steps: int) -> np.ndarray:
+    if not np.any(mask):
+        return array
+    y, cb, cr = _rgb_to_ycbcr(array)
+    values = y[mask]
+    low, high = np.percentile(values, (1.0, 99.0))
+    if high - low < 1e-4:
+        return array
+    levels = max(6, int(steps))
+    normalized = np.clip((y - low) / (high - low), 0.0, 1.0)
+    snapped = np.round(normalized * (levels - 1)) / float(levels - 1)
+    y[mask] = low + snapped[mask] * (high - low)
+    return (_ycbcr_to_rgb(y, cb, cr) * 255.0).round().astype(np.uint8)
+
+
+def _intrinsic_color_outline(array: np.ndarray, boundary: np.ndarray, strength: float) -> np.ndarray:
+    if not np.any(boundary) or float(strength) <= 0.0:
+        return array.copy()
+    amount = float(np.clip(strength, 0.0, 1.0))
+    hsv = np.asarray(Image.fromarray(array, mode="RGB").convert("HSV"), dtype=np.uint8).copy()
+    saturation = hsv[..., 1].astype(np.float32)
+    value = hsv[..., 2].astype(np.float32)
+    value_scale = 1.0 - 0.50 * amount
+    shaded_value = value * value_scale
+    shaded_value = np.maximum(shaded_value, np.minimum(value, 18.0))
+    value[boundary] = shaded_value[boundary]
+    saturation[boundary] = np.clip(saturation[boundary] * (1.0 + 0.12 * amount), 0.0, 255.0)
+    hsv[..., 1] = saturation.round().astype(np.uint8)
+    hsv[..., 2] = value.round().astype(np.uint8)
+    return np.asarray(Image.fromarray(hsv, mode="HSV").convert("RGB"), dtype=np.uint8).copy()
+
+
 def _palette_from_pixels(pixels: np.ndarray, colors: int) -> np.ndarray:
     unique = np.unique(pixels.reshape(-1, 3), axis=0)
     if len(unique) <= colors:
@@ -190,12 +239,12 @@ class DNFPixelPerfectFinalize:
             "pixel_image": ("IMAGE",), "reference": ("IMAGE",),
             "mask_tolerance": ("FLOAT", {"default": 0.065, "min": 0.01, "max": 0.30, "step": 0.005}),
             "reference_color_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01}),
-            "reference_tone_strength": ("FLOAT", {"default": 0.35, "min": 0.0, "max": 1.0, "step": 0.01}),
-            "saturation_gain": ("FLOAT", {"default": 1.18, "min": 0.5, "max": 2.0, "step": 0.01}),
+            "reference_tone_strength": ("FLOAT", {"default": 0.48, "min": 0.0, "max": 1.0, "step": 0.01}),
+            "saturation_gain": ("FLOAT", {"default": 1.24, "min": 0.5, "max": 2.0, "step": 0.01}),
             "foreground_colors": ("INT", {"default": 192, "min": 32, "max": 256, "step": 8}),
             "cleanup_passes": ("INT", {"default": 1, "min": 0, "max": 3, "step": 1}),
             "outline_width": ("INT", {"default": 1, "min": 1, "max": 2, "step": 1}),
-            "outline_strength": ("FLOAT", {"default": 0.88, "min": 0.0, "max": 1.0, "step": 0.01}),
+            "outline_strength": ("FLOAT", {"default": 0.64, "min": 0.0, "max": 1.0, "step": 0.01}),
         }}
 
     RETURN_TYPES = ("IMAGE", "IMAGE", "MASK")
@@ -218,15 +267,32 @@ class DNFPixelPerfectFinalize:
             reference_y, reference_cb, reference_cr = _rgb_to_ycbcr(reference_rgb)
             color_strength, tone_strength = float(reference_color_strength), float(reference_tone_strength)
             y = candidate_y * (1.0 - tone_strength) + reference_y * tone_strength
+            head = _head_region(mask)
+            head_tone_strength = max(tone_strength, 0.82)
+            y[head] = candidate_y[head] * (1.0 - head_tone_strength) + reference_y[head] * head_tone_strength
+            detail = _reference_detail(reference_y)
+            detail_gain = np.full(mask.shape, 0.30, dtype=np.float32)
+            detail_gain[head] = 1.20
+            y[mask] = np.clip(y[mask] + detail[mask] * detail_gain[mask], 0.0, 1.0)
             cb = candidate_cb * (1.0 - color_strength) + reference_cb * color_strength
             cr = candidate_cr * (1.0 - color_strength) + reference_cr * color_strength
             restored = (_ycbcr_to_rgb(y, cb, cr) * 255.0).round().astype(np.uint8)
             restored = _boost_saturation(restored, saturation_gain, mask)
+            tone_steps = int(np.clip(round(np.sqrt(max(32, int(foreground_colors)))), 10, 18))
+            body_mask = mask & ~head
+            restored = _snap_luminance(restored, body_mask, tone_steps)
+            restored = _snap_luminance(restored, head, min(18, tone_steps + 3))
 
-            foreground = restored[mask]
-            if len(foreground):
-                palette = _palette_from_pixels(foreground, int(foreground_colors))
-                restored[mask] = _map_to_palette(foreground, palette)
+            head_pixels = restored[head]
+            body_pixels = restored[body_mask]
+            head_color_budget = min(48, max(16, int(foreground_colors) // 4))
+            body_color_budget = max(16, int(foreground_colors) - head_color_budget)
+            if len(body_pixels):
+                body_palette = _palette_from_pixels(body_pixels, body_color_budget)
+                restored[body_mask] = _map_to_palette(body_pixels, body_palette)
+            if len(head_pixels):
+                head_palette = _palette_from_pixels(head_pixels, head_color_budget)
+                restored[head] = _map_to_palette(head_pixels, head_palette)
 
             final = candidate.copy()
             final[mask] = restored[mask]
@@ -234,14 +300,7 @@ class DNFPixelPerfectFinalize:
             for _ in range(int(outline_width)):
                 eroded = _erode(eroded)
             boundary = mask & ~eroded
-            if np.any(mask):
-                luminance = np.mean(restored[mask].astype(np.float32), axis=1)
-                dark_pixels = restored[mask][luminance <= np.percentile(luminance, 8.0)]
-                global_outline = np.median(dark_pixels, axis=0) if len(dark_pixels) else np.zeros(3)
-                global_outline = np.clip(global_outline * 0.55, 0.0, 48.0)
-                local_dark = restored.astype(np.float32) * 0.20
-                outlined = local_dark * (1.0 - float(outline_strength)) + global_outline[None, None, :] * float(outline_strength)
-                final[boundary] = np.clip(outlined[boundary], 0, 255).round().astype(np.uint8)
+            final = _intrinsic_color_outline(final, boundary, outline_strength)
 
             green = final.copy()
             green[~mask] = np.asarray([0, 255, 0], dtype=np.uint8)
