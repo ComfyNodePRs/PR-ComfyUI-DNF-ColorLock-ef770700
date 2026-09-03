@@ -402,6 +402,55 @@ def _clean_binary_edge(mask: np.ndarray, passes: int) -> np.ndarray:
     return _fill_small_holes(result, maximum_area=6)
 
 
+def _resize_structure_intensity(array: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    gray = np.asarray(Image.fromarray(array, mode="RGB").convert("L"), dtype=np.float32) / 255.0
+    target_width, target_height = size
+    source_height, source_width = gray.shape
+    if source_width % target_width == 0 and source_height % target_height == 0:
+        block_x = source_width // target_width
+        block_y = source_height // target_height
+        return gray.reshape(target_height, block_y, target_width, block_x).max(axis=(1, 3))
+    image = Image.fromarray(np.clip(gray * 255.0, 0, 255).round().astype(np.uint8), mode="L")
+    return np.asarray(image.resize(size, Image.Resampling.BOX), dtype=np.float32) / 255.0
+
+
+def _edge_strength(array: np.ndarray) -> np.ndarray:
+    image = Image.fromarray(np.clip(array * 255.0, 0, 255).round().astype(np.uint8), mode="L")
+    smooth = np.asarray(image.filter(ImageFilter.GaussianBlur(radius=0.60)), dtype=np.float32) / 255.0
+    padded = np.pad(smooth, 1, mode="edge")
+    horizontal = np.abs(padded[1:-1, 2:] - padded[1:-1, :-2]) * 0.5
+    vertical = np.abs(padded[2:, 1:-1] - padded[:-2, 1:-1]) * 0.5
+    diagonal_a = np.abs(padded[2:, 2:] - padded[:-2, :-2]) * 0.3536
+    diagonal_b = np.abs(padded[2:, :-2] - padded[:-2, 2:]) * 0.3536
+    return np.maximum.reduce([horizontal, vertical, diagonal_a, diagonal_b])
+
+
+def _internal_structure_lines(structure: np.ndarray | None, reference: np.ndarray,
+                              mask: np.ndarray, head: np.ndarray,
+                              strength: float) -> np.ndarray:
+    result = np.zeros_like(mask, dtype=bool)
+    amount = float(np.clip(strength, 0.0, 1.0))
+    if structure is None or amount <= 0.0 or not np.any(mask):
+        return result
+    height, width = mask.shape
+    intensity = _resize_structure_intensity(structure, (width, height))
+    candidate = (intensity >= 0.18) & _erode(mask)
+    if not np.any(candidate):
+        return result
+    reference_y, _, _ = _rgb_to_ycbcr(reference)
+    score = _edge_strength(reference_y)
+    values = score[candidate]
+    threshold = float(np.percentile(values, 76.0 - 42.0 * amount))
+    threshold = max(0.025, threshold)
+    result = candidate & (score >= threshold)
+    if np.any(head):
+        head_values = score[candidate & head]
+        if len(head_values):
+            head_threshold = max(0.018, float(np.percentile(head_values, 32.0)))
+            result |= candidate & head & (score >= head_threshold)
+    result &= _neighbor_count(candidate) >= 1
+    return result
+
 class DNFPixelPerfectFinalize:
     @classmethod
     def INPUT_TYPES(cls):
@@ -412,10 +461,13 @@ class DNFPixelPerfectFinalize:
             "reference_tone_strength": ("FLOAT", {"default": 0.48, "min": 0.0, "max": 1.0, "step": 0.01}),
             "saturation_gain": ("FLOAT", {"default": 1.24, "min": 0.5, "max": 2.0, "step": 0.01}),
             "foreground_colors": ("INT", {"default": 36, "min": 18, "max": 256, "step": 3}),
-            "color_block_cleanliness": ("FLOAT", {"default": 0.82, "min": 0.0, "max": 1.0, "step": 0.01}),
+            "color_block_cleanliness": ("FLOAT", {"default": 0.78, "min": 0.0, "max": 1.0, "step": 0.01}),
+            "internal_line_strength": ("FLOAT", {"default": 0.72, "min": 0.0, "max": 1.0, "step": 0.01}),
             "cleanup_passes": ("INT", {"default": 1, "min": 0, "max": 3, "step": 1}),
             "outline_width": ("INT", {"default": 1, "min": 1, "max": 2, "step": 1}),
             "outline_strength": ("FLOAT", {"default": 0.64, "min": 0.0, "max": 1.0, "step": 0.01}),
+        }, "optional": {
+            "structure_map": ("IMAGE",),
         }}
 
     RETURN_TYPES = ("IMAGE", "IMAGE", "MASK")
@@ -425,14 +477,17 @@ class DNFPixelPerfectFinalize:
 
     def finalize(self, pixel_image, reference, mask_tolerance, reference_color_strength,
                  reference_tone_strength, saturation_gain, foreground_colors,
-                 color_block_cleanliness=0.82, cleanup_passes=1,
-                 outline_width=1, outline_strength=0.64):
+                 color_block_cleanliness=0.78, internal_line_strength=0.72,
+                 cleanup_passes=1, outline_width=1, outline_strength=0.64,
+                 structure_map=None):
         finals, green_checks, masks = [], [], []
         reference_count = int(reference.shape[0])
+        structure_count = int(structure_map.shape[0]) if structure_map is not None else 0
         for index, pixel_frame in enumerate(pixel_image):
             candidate = _to_rgb_u8(pixel_frame)
             height, width, _ = candidate.shape
             reference_rgb = _resize_rgb(_to_rgb_u8(reference[min(index, reference_count - 1)]), (width, height))
+            structure_rgb = _to_rgb_u8(structure_map[min(index, structure_count - 1)]) if structure_count else None
             mask = _clean_binary_edge(_foreground_mask(reference_rgb, candidate, mask_tolerance), cleanup_passes)
 
             candidate_y, candidate_cb, candidate_cr = _rgb_to_ycbcr(candidate)
@@ -463,6 +518,10 @@ class DNFPixelPerfectFinalize:
             boundary = mask & ~eroded
             if float(outline_strength) > 0.0:
                 final[boundary] = darkest[boundary]
+            internal_lines = _internal_structure_lines(
+                structure_rgb, reference_rgb, mask, head, internal_line_strength,
+            )
+            final[internal_lines] = darkest[internal_lines]
 
             green = final.copy()
             green[~mask] = np.asarray([0, 255, 0], dtype=np.uint8)
@@ -473,4 +532,4 @@ class DNFPixelPerfectFinalize:
 
 
 NODE_CLASS_MAPPINGS = {"DNFPixelPerfectFinalize": DNFPixelPerfectFinalize}
-NODE_DISPLAY_NAME_MAPPINGS = {"DNFPixelPerfectFinalize": "DNF 像素艺术归纳（三色阶/净色块/固有色轮廓）"}
+NODE_DISPLAY_NAME_MAPPINGS = {"DNFPixelPerfectFinalize": "DNF 像素艺术重构（三色阶/结构线/净色块）"}

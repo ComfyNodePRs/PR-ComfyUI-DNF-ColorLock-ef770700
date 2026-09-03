@@ -1,5 +1,5 @@
 {
   "DNFSpatialChromaLock": "Restore source chroma while retaining the generated image's luminance, structure, and pixel geometry.",
   "DNFReferencePaletteFinalize": "Build and apply a source-aware palette while reserving color slots for the foreground subject.",
-  "DNFPixelPerfectFinalize": "Group pixels into intrinsic color families, reduce every family to shadow/midtone/highlight, suppress isolated color noise, protect facial pixels, and reuse each family shadow for the outline."
+  "DNFPixelPerfectFinalize": "Group pixels into three-tone intrinsic color families, suppress isolated noise, protect facial pixels, and rebuild trusted Canny-guided internal lines plus outlines with each family shadow color."
 }
