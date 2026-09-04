@@ -461,11 +461,11 @@ class DNFPixelPerfectFinalize:
             "reference_tone_strength": ("FLOAT", {"default": 0.48, "min": 0.0, "max": 1.0, "step": 0.01}),
             "saturation_gain": ("FLOAT", {"default": 1.24, "min": 0.5, "max": 2.0, "step": 0.01}),
             "foreground_colors": ("INT", {"default": 36, "min": 18, "max": 256, "step": 3}),
-            "color_block_cleanliness": ("FLOAT", {"default": 0.78, "min": 0.0, "max": 1.0, "step": 0.01}),
-            "internal_line_strength": ("FLOAT", {"default": 0.72, "min": 0.0, "max": 1.0, "step": 0.01}),
             "cleanup_passes": ("INT", {"default": 1, "min": 0, "max": 3, "step": 1}),
             "outline_width": ("INT", {"default": 1, "min": 1, "max": 2, "step": 1}),
             "outline_strength": ("FLOAT", {"default": 0.64, "min": 0.0, "max": 1.0, "step": 0.01}),
+            "color_block_cleanliness": ("FLOAT", {"default": 0.78, "min": 0.0, "max": 1.0, "step": 0.01}),
+            "internal_line_strength": ("FLOAT", {"default": 0.72, "min": 0.0, "max": 1.0, "step": 0.01}),
         }, "optional": {
             "structure_map": ("IMAGE",),
         }}
@@ -477,8 +477,8 @@ class DNFPixelPerfectFinalize:
 
     def finalize(self, pixel_image, reference, mask_tolerance, reference_color_strength,
                  reference_tone_strength, saturation_gain, foreground_colors,
-                 color_block_cleanliness=0.78, internal_line_strength=0.72,
                  cleanup_passes=1, outline_width=1, outline_strength=0.64,
+                 color_block_cleanliness=0.78, internal_line_strength=0.72,
                  structure_map=None):
         finals, green_checks, masks = [], [], []
         reference_count = int(reference.shape[0])

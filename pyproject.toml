@@ -1,6 +1,6 @@
 [project]
 name = "dnf-pixel-perfect"
-version = "2.3.0"
+version = "2.3.1"
 description = "Structure-guided three-tone color reduction, source color restoration, and production pixel-art cleanup nodes for ComfyUI."
 readme = "README.md"
 requires-python = ">=3.10"

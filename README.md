@@ -24,6 +24,9 @@
 - Krea2 Turbo 使用 LoRA `1.35`、ControlNet `1.65`、denoise `0.22`，优先保留设计和比例。
 - 生成结果使用 `area` 1024→256，先聚合每个 4×4 单元内的随机纹理，再进行三色阶归纳。
 - 精简 Canny 同时连接 ControlNet 与 `structure_map`，让最终像素内部线来自原画结构，而不是后处理猜测。
+### v2.3.1 参数兼容修复
+
+新增的 `color_block_cleanliness` 与 `internal_line_strength` 已移动到原有 `cleanup_passes`、`outline_width`、`outline_strength` 之后。旧版 ComfyUI 前端或缓存节点定义不会再把浮点数误映射到整数 `outline_width`，v9.1 工作流同时兼容新旧控件顺序。
 ## 安装
 
 正式发布后，在 ComfyUI Manager 的 `Custom Nodes Manager` 中搜索 `DNF Pixel Perfect Color Lock` 或 Registry ID `dnf-pixel-perfect`，安装后重启 ComfyUI。
@@ -32,4 +35,4 @@
 
 ## Registry 发布
 
-仓库维护者需要在 GitHub Actions secrets 中添加 `REGISTRY_ACCESS_TOKEN`，然后在 Actions 页手动运行 `Publish to Comfy Registry`。Registry 路径为 `yifu23333/dnf-pixel-perfect`，当前版本为 `2.3.0`。
+仓库维护者需要在 GitHub Actions secrets 中添加 `REGISTRY_ACCESS_TOKEN`，然后在 Actions 页手动运行 `Publish to Comfy Registry`。Registry 路径为 `yifu23333/dnf-pixel-perfect`，当前版本为 `2.3.1`。
